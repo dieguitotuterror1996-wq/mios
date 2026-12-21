@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<title>Montaje facial</title>
+<style>
+:root{--bg:#17181b;--pn:#222428;--in:#2d3036;--bd:#3a3d44;--tx:#e9e7e2;--mu:#9a9ca3;--ac:#e8b04a;--er:#ef7b6c;--ok:#8fd19e}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template-columns:320px 1fr;background:var(--bg);color:var(--tx);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+aside{overflow:auto;padding:14px;background:var(--pn);border-right:1px solid var(--bd)}
+h1{font-size:16px;margin:0 0 10px;font-weight:650}
+h2{font-size:12px;margin:16px 0 4px;color:var(--mu);font-weight:600}
+label{display:flex;justify-content:space-between;margin-top:8px;color:var(--tx)}
+label b{font-weight:500;color:var(--ac);font-variant-numeric:tabular-nums}
+input[type=file]{width:100%;margin-top:4px;padding:6px;border:1px dashed var(--bd);border-radius:6px;background:var(--in);color:var(--tx);font-size:12px}
+input[type=range]{width:100%;accent-color:var(--ac);margin:2px 0}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
+.row.two{grid-template-columns:1fr 1fr}
+button{padding:8px 6px;border-radius:6px;border:1px solid var(--bd);background:var(--in);color:var(--tx);font:inherit;cursor:pointer}
+button:hover{border-color:var(--mu)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+button.on{background:var(--ac);color:var(--act,#241a05);border-color:var(--ac);font-weight:650}
+button.go{grid-column:1/-1;background:var(--ac);color:var(--act,#241a05);border-color:var(--ac);font-weight:650;padding:10px}
+#st{margin-top:12px;padding:8px;border-radius:6px;background:var(--in);min-height:40px;color:var(--mu)}
+#st.ok{color:var(--ok)}#st.err{color:var(--er)}
+.tip{color:var(--mu);font-size:12px;margin:10px 0 0;padding-left:16px}
+.lead{color:var(--mu);margin:0 0 8px}
+button.big{width:100%;margin-top:12px;padding:12px;font-size:14px}
+details{margin-top:20px;border-top:1px solid var(--bd);padding-top:10px}
+summary{cursor:pointer;color:var(--mu)}
+main{position:relative;min-width:0;min-height:0}
+#cv{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+#info{position:absolute;left:10px;bottom:8px;color:var(--mu);font-size:12px;pointer-events:none;text-shadow:0 1px 2px #000}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 60vh;height:auto}aside{border-right:0}}
+
+:root{--act:#241a05}
+html,body{overscroll-behavior:none}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;-webkit-tap-highlight-color:transparent}
+main{order:1;flex:1 1 auto;min-height:36vh}
+aside{order:2;flex:0 0 auto;max-height:50vh;max-height:50dvh;border-right:0;border-top:1px solid var(--bd);padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+h1,.lead{display:none}
+input[type=file]{padding:12px 8px;font-size:14px}
+label{font-size:14px}
+.in-tg #exp{display:none}
+@media(min-width:801px){body{flex-direction:row}aside{order:0;width:340px;max-height:none;border-top:0;border-right:1px solid var(--bd)}}
+</style>
+</head>
+<body>
+<aside>
+<h1>Montaje facial</h1>
+<p class="lead">Sube las dos fotos: pose, mirada, frente, cabello y color se ajustan solos.</p>
+<label for="baseF">1. Foto del modelo</label><input id="baseF" type="file" accept="image/*">
+<label for="faceF">2. Foto del rostro</label><input id="faceF" type="file" accept="image/*">
+<div id="st">Cargando motor de detección…</div>
+<button id="exp" class="go big">Descargar resultado (PNG)</button>
+<details id="adv"><summary>Ajustes avanzados</summary>
+<h2>Herramienta</h2>
+<div class="row" id="tools">
+<button data-t="move" class="on">Mover</button><button data-t="erase">Borrar</button><button data-t="add">Restaurar</button>
+</div>
+<div id="sl"></div>
+<h2>Ajuste fino</h2>
+<div class="row two">
+<button id="undo">Deshacer pincel</button><button id="reset">Restablecer</button>
+<button id="orig">Ver original</button><button id="guide">Contorno</button>
+<button id="fit">Ajustar vista</button>
+</div>
+<ul class="tip">
+<li>Si no detecta el rostro del modelo, haz clic sobre su cara.</li>
+<li>Rueda: zoom. Arrastrar fuera del rostro: mover la vista.</li>
+<li>Flechas: mover 1 px (con Mayús, 10 px).</li>
+</ul>
+</details>
+</aside>
+<main><canvas id="cv"></canvas><div id="info"></div></main>
+
+<script type="module">
+import {FaceLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
+const $=id=>document.getElementById(id);
+const OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const ANCH=[33,133,362,263,1,61,291,168];
+const SL=[['scale','Escala',30,400,1,100,'%'],['rot','Rotación',-30,30,.5,0,'°'],['turn','Girar cabeza como el modelo',0,100,1,100,'%'],['gaze','Mirada igual al modelo',0,100,1,100,'%'],['shape','Expresión y forma del modelo',0,100,1,100,'%'],['erode','Contorno hacia adentro',0,20,.5,6,'%'],['feather','Suavizado de borde',1,30,.5,9,'%'],['color','Igualar luz (exposición)',0,100,1,90,'%'],['tone','Adoptar tono de piel del modelo',0,100,1,80,'%'],['blend','Fusión de bordes',0,100,1,100,'%'],['bright','Brillo',-30,30,1,0,''],['soft','Desenfoque del rostro',0,4,.1,0,' px'],['detail','Textura y nitidez',0,100,1,50,'%'],['grain','Grano',0,12,.5,2.5,''],['brush','Tamaño del pincel',4,90,1,24,' px']];
+$('sl').innerHTML=SL.map(([id,l,mn,mx,s,v,u])=>`<label for="s_${id}">${l}<b id="v_${id}">${v}${u}</b></label><input type="range" id="s_${id}" min="${mn}" max="${mx}" step="${s}" value="${v}">`).join('');
+const V=()=>Object.fromEntries(SL.map(a=>[a[0],+$('s_'+a[0]).value]));
+const cv_=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const S={lmk:null,base:null,face:null,faceLm:null,fit:null,adj:{dx:0,dy:0},strokes:[],tool:'move',view:{z:1,ox:0,oy:0},patch:null,showOrig:false,guide:false,cands:[],hover:null};
+const pcache=new Map();
+function st(m,c=''){$('st').textContent=m;$('st').className=c}
+const tick=()=>new Promise(r=>setTimeout(r));
+
+/* ---------- Detección ---------- */
+async function boot(){
+  try{
+    const v=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    const mk=d=>FaceLandmarker.createFromOptions(v,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:d},runningMode:"IMAGE",numFaces:12,minFaceDetectionConfidence:.3,minFacePresenceConfidence:.3});
+    try{S.lmk=await mk("GPU")}catch{S.lmk=await mk("CPU")}
+    if(!S.base&&!S.face)st("Listo. Sube las dos fotos.","ok");
+  }catch(e){st("No cargó MediaPipe ("+e.message+"). Se necesita conexión a internet.","err")}
+}
+const ready=boot();
+const det=img=>{try{return S.lmk.detect(img).faceLandmarks||[]}catch{return []}};
+const toPx=(f,w,h,ox,oy)=>f.map(p=>[ox+p.x*w,oy+p.y*h,p.z*w]);
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+function mkCand(lm){const poly=OVAL.map(i=>lm[i]);let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const p of poly){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}return{lm,poly,cx:(x0+x1)/2,cy:(y0+y1)/2,w:x1-x0}}
+function addCand(list,lm){const c=mkCand(lm);for(let i=0;i<list.length;i++){if(Math.hypot(list[i].cx-c.cx,list[i].cy-c.cy)<.4*Math.max(list[i].w,c.w)){if(c.w>list[i].w)list[i]=c;return}}list.push(c)}
+async function scan(img,tiles){
+  const w=img.width,h=img.height,out=[];
+  det(img).forEach(f=>addCand(out,toPx(f,w,h,0,0)));
+  if(tiles||!out.length){
+    const T=Math.round(Math.min(w,h)/2);
+    if(T>=300)for(let y=0;y<=h-T+1;y+=T/2)for(let x=0;x<=w-T+1;x+=T/2){
+      const c=cv_(T,T);c.getContext('2d').drawImage(img,x,y,T,T,0,0,T,T);
+      det(c).forEach(f=>addCand(out,toPx(f,T,T,x,y)));await tick();
+    }
+  }
+  return out;
+}
+const inPoly=(p,poly)=>{let r=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])r=!r}return r};
+async function detectAt(x,y){
+  for(const c of S.cands)if(inPoly([x,y],c.poly))return c.lm;
+  const B=S.base,mn=Math.min(B.width,B.height);
+  for(const w0 of [160,260,420,700,1100]){
+    const ww=Math.min(w0,mn),x0=clamp(x-ww/2,0,B.width-ww),y0=clamp(y-ww/2,0,B.height-ww),sc=clamp(520/ww,1,8);
+    const c=cv_(Math.round(ww*sc),Math.round(ww*sc)),g=c.getContext('2d');g.imageSmoothingQuality='high';
+    g.drawImage(B,x0,y0,ww,ww,0,0,c.width,c.height);
+    let best=null,bd=1e9;
+    for(const f of det(c)){const k=mkCand(toPx(f,ww,ww,x0,y0));const d=inPoly([x,y],k.poly)?0:Math.hypot(k.cx-x,k.cy-y);if(d<bd&&d<.4*ww){bd=d;best=k}}
+    if(best)return best.lm;
+    await tick();
+    if(ww>=mn)break;
+  }
+  return null;
+}
+
+/* ---------- Geometría ---------- */
+function lsFit(P,Q){
+  const n=P.length;let pcx=0,pcy=0,qcx=0,qcy=0;
+  for(let i=0;i<n;i++){pcx+=P[i][0];pcy+=P[i][1];qcx+=Q[i][0];qcy+=Q[i][1]}
+  pcx/=n;pcy/=n;qcx/=n;qcy/=n;let n1=0,n2=0,dn=0;
+  for(let i=0;i<n;i++){const px=P[i][0]-pcx,py=P[i][1]-pcy,qx=Q[i][0]-qcx,qy=Q[i][1]-qcy;n1+=px*qx+py*qy;n2+=px*qy-py*qx;dn+=px*px+py*py}
+  const a=n1/dn,b=n2/dn;
+  return{a,b,tx:qcx-(a*pcx-b*pcy),ty:qcy-(b*pcx+a*pcy),qc:[qcx,qcy]};
+}
+const IDX=[...Array(468).keys()];
+function eig4(M){
+  const A=M.map(r=>r.slice()),V=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+  for(let sw=0;sw<30;sw++)for(let p=0;p<3;p++)for(let q=p+1;q<4;q++){
+    if(Math.abs(A[p][q])<1e-30)continue;
+    const th=(A[q][q]-A[p][p])/(2*A[p][q]),t=Math.sign(th||1)/(Math.abs(th)+Math.sqrt(th*th+1)),c=1/Math.sqrt(t*t+1),sn=t*c;
+    for(let k=0;k<4;k++){const u=A[k][p],w=A[k][q];A[k][p]=c*u-sn*w;A[k][q]=sn*u+c*w}
+    for(let k=0;k<4;k++){const u=A[p][k],w=A[q][k];A[p][k]=c*u-sn*w;A[q][k]=sn*u+c*w}
+    for(let k=0;k<4;k++){const u=V[k][p],w=V[k][q];V[k][p]=c*u-sn*w;V[k][q]=sn*u+c*w}
+  }
+  let m=0;for(let i=1;i<4;i++)if(A[i][i]>A[m][m])m=i;
+  return[V[0][m],V[1][m],V[2][m],V[3][m]];
+}
+function hornQ(A,B){
+  let xx=0,xy=0,xz=0,yx=0,yy=0,yz=0,zx=0,zy=0,zz=0;
+  for(let i=0;i<A.length;i++){const p=A[i],q=B[i];xx+=p[0]*q[0];xy+=p[0]*q[1];xz+=p[0]*q[2];yx+=p[1]*q[0];yy+=p[1]*q[1];yz+=p[1]*q[2];zx+=p[2]*q[0];zy+=p[2]*q[1];zz+=p[2]*q[2]}
+  return eig4([[xx+yy+zz,yz-zy,zx-xz,xy-yx],[yz-zy,xx-yy-zz,xy+yx,zx+xz],[zx-xz,xy+yx,-xx+yy-zz,yz+zy],[xy-yx,zx+xz,yz+zy,-xx-yy+zz]]);
+}
+const Rq=q=>{const[w,x,y,z]=q;return[[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]]};
+function fracQ(q,f){
+  let[w,x,y,z]=q;if(w<0){w=-w;x=-x;y=-y;z=-z}w=Math.min(1,w);
+  const sn=Math.sqrt(1-w*w);if(sn<1e-6||f<=0)return[1,0,0,0];
+  const a=2*Math.acos(w)*f,k=Math.sin(a/2)/sn;return[Math.cos(a/2),x*k,y*k,z*k];
+}
+function rotPts(idx){
+  const P=S.faceLm,f=S.fit,fr=V().turn/100;
+  if(!f.q||fr<=0)return idx.map(i=>[P[i][0],P[i][1],P[i][2]||0]);
+  const R=Rq(fracQ(f.q,fr)),c=f.c;
+  return idx.map(i=>{const x=P[i][0]-c[0],y=P[i][1]-c[1],z=(P[i][2]||0)-c[2];
+    return[c[0]+R[0][0]*x+R[0][1]*y+R[0][2]*z,c[1]+R[1][0]*x+R[1][1]*y+R[1][2]*z,c[2]+R[2][0]*x+R[2][1]*y+R[2][2]*z]});
+}
+function fitNow(){const f=S.fit;if(!f.lm)return f.man;return lsFit(rotPts(ANCH).map(p=>[p[0],p[1]]),ANCH.map(i=>f.lm[i]))}
+function curT(){
+  const f=fitNow(),v=V(),k=v.scale/100,r=v.rot*Math.PI/180,wa=k*Math.cos(r),wb=k*Math.sin(r),[qx,qy]=f.qc,t0=f.tx-qx,t1=f.ty-qy;
+  return{a:f.a*wa-f.b*wb,b:f.a*wb+f.b*wa,tx:qx+wa*t0-wb*t1+S.adj.dx,ty:qy+wb*t0+wa*t1+S.adj.dy};
+}
+function adjPt(p,f){const v=V(),k=v.scale/100,r=v.rot*Math.PI/180,wa=k*Math.cos(r),wb=k*Math.sin(r),x=p[0]-f.qc[0],y=p[1]-f.qc[1];return[f.qc[0]+wa*x-wb*y+S.adj.dx,f.qc[1]+wb*x+wa*y+S.adj.dy]}
+function destPts(sh){
+  const f=S.fit,F=fitNow(),Q=rotPts(IDX),o=new Array(468),X=new Array(468),dd=new Array(468),use=sh>0&&f.lm;
+  for(let i=0;i<468;i++){X[i]=[F.a*Q[i][0]-F.b*Q[i][1]+F.tx,F.b*Q[i][0]+F.a*Q[i][1]+F.ty];
+    dd[i]=use&&f.lm[i]?[f.lm[i][0]-X[i][0],f.lm[i][1]-X[i][1]]:[0,0]}
+  /* el contorno del modelo (sobre todo el lado que queda oculto al girar) llega con ruido:
+     se suaviza el desplazamiento a lo largo del contorno para evitar bordes en zigzag */
+  if(use){const n=OVAL.length;for(let pass=0;pass<3;pass++){const q=OVAL.map(i=>dd[i].slice());
+    OVAL.forEach((idx,k)=>{for(let c=0;c<2;c++)dd[idx][c]=(q[(k+n-2)%n][c]+q[(k+n-1)%n][c]+q[k][c]+q[(k+1)%n][c]+q[(k+2)%n][c])/5})}}
+  for(let i=0;i<468;i++){const p=adjPt([X[i][0]+dd[i][0]*sh,X[i][1]+dd[i][1]*sh],F);o[i]=[p[0],p[1],Q[i][2]]}
+  return o;
+}
+const ovalPoly=()=>{const D=destPts(S.fit.lm?V().shape/100:0);return OVAL.map(i=>D[i])};
+function delaunay(P){
+  const n=P.length;let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(const p of P){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
+  const d=Math.max(x1-x0,y1-y0)*3000, /*SUPER*/ mx=(x0+x1)/2,my=(y0+y1)/2,pts=P.concat([[mx-d,my-d],[mx,my+d],[mx+d,my-d]]);
+  const mk=(a,b,c)=>{const A=pts[a],B=pts[b],C=pts[c],dd=2*(A[0]*(B[1]-C[1])+B[0]*(C[1]-A[1])+C[0]*(A[1]-B[1])),a2=A[0]*A[0]+A[1]*A[1],b2=B[0]*B[0]+B[1]*B[1],c2=C[0]*C[0]+C[1]*C[1],ux=(a2*(B[1]-C[1])+b2*(C[1]-A[1])+c2*(A[1]-B[1]))/dd,uy=(a2*(C[0]-B[0])+b2*(A[0]-C[0])+c2*(B[0]-A[0]))/dd;return{v:[a,b,c],x:ux,y:uy,r:(A[0]-ux)**2+(A[1]-uy)**2}};
+  let T=[mk(n,n+1,n+2)];
+  for(let i=0;i<n;i++){
+    const p=pts[i],keep=[],ec=new Map();
+    for(const t of T){if((p[0]-t.x)**2+(p[1]-t.y)**2<=t.r){for(let k=0;k<3;k++){const a=t.v[k],b=t.v[(k+1)%3],key=a<b?a*1000+b:b*1000+a;ec.set(key,(ec.get(key)||0)+1)}}else keep.push(t)}
+    for(const [key,c] of ec)if(c===1)keep.push(mk(Math.floor(key/1000),key%1000,i));
+    T=keep;
+  }
+  return T.filter(t=>t.v.every(q=>q<n)).map(t=>t.v);
+}
+function affine(s,d){
+  const[x0,y0]=s[0],[x1,y1]=s[1],[x2,y2]=s[2],[u0,v0]=d[0],[u1,v1]=d[1],[u2,v2]=d[2],dt=x0*(y1-y2)+x1*(y2-y0)+x2*(y0-y1);
+  if(Math.abs(dt)<1e-9)return null;
+  return[(u0*(y1-y2)+u1*(y2-y0)+u2*(y0-y1))/dt,(v0*(y1-y2)+v1*(y2-y0)+v2*(y0-y1))/dt,(u0*(x2-x1)+u1*(x0-x2)+u2*(x1-x0))/dt,(v0*(x2-x1)+v1*(x0-x2)+v2*(x1-x0))/dt,(u0*(x1*y2-x2*y1)+u1*(x2*y0-x0*y2)+u2*(x0*y1-x1*y0))/dt,(v0*(x1*y2-x2*y1)+v1*(x2*y0-x0*y2)+v2*(x0*y1-x1*y0))/dt];
+}
+function warpTris(g,pr,D,rx,ry,ws,rot){
+  if(!S.tris)S.tris=delaunay(S.faceLm.slice(0,468));
+  const P=S.faceLm,r=pr.ratio,ar=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);
+  const list=S.tris.map(t=>({t,z:D[t[0]][2]+D[t[1]][2]+D[t[2]][2]})).sort((a,b)=>b.z-a.z);
+  for(const {t} of list){
+    if(rot&&ar(P[t[0]],P[t[1]],P[t[2]])*ar(D[t[0]],D[t[1]],D[t[2]])<0)continue;
+    const s=t.map(q=>[P[q][0]/r,P[q][1]/r]),d=t.map(q=>[(D[q][0]-rx)*ws,(D[q][1]-ry)*ws]),m=affine(s,d);if(!m)continue;
+    const cx=(d[0][0]+d[1][0]+d[2][0])/3,cy=(d[0][1]+d[1][1]+d[2][1])/3;
+    g.save();g.setTransform(1,0,0,1,0,0);g.beginPath();
+    d.forEach((p,i)=>{const l=Math.hypot(p[0]-cx,p[1]-cy)||1,x=p[0]+(p[0]-cx)/l*.8,y=p[1]+(p[1]-cy)/l*.8;i?g.lineTo(x,y):g.moveTo(x,y)});
+    g.closePath();g.clip();g.setTransform(m[0],m[1],m[2],m[3],m[4],m[5]);
+    const bx=Math.max(0,Math.floor(Math.min(s[0][0],s[1][0],s[2][0]))-2),by=Math.max(0,Math.floor(Math.min(s[0][1],s[1][1],s[2][1]))-2),ex=Math.min(pr.img.width,Math.ceil(Math.max(s[0][0],s[1][0],s[2][0]))+2),ey=Math.min(pr.img.height,Math.ceil(Math.max(s[0][1],s[1][1],s[2][1]))+2);
+    if(ex>bx&&ey>by)g.drawImage(pr.img,bx,by,ex-bx,ey-by,bx,by,ex-bx,ey-by);
+    g.restore();
+  }
+}
+const ap=(T,p)=>[T.a*p[0]-T.b*p[1]+T.tx,T.b*p[0]+T.a*p[1]+T.ty];
+function place(lmB,cx,cy,auto){
+  const P=S.faceLm;
+  if(lmB){
+    const c=[0,0,0],cb=[0,0,0];
+    for(let i=0;i<468;i++)for(let k=0;k<3;k++){c[k]+=(P[i][k]||0)/468;cb[k]+=(lmB[i][k]||0)/468}
+    const A=[],B=[];
+    for(let i=0;i<468;i++){A.push([0,1,2].map(k=>(P[i][k]||0)-c[k]));B.push([0,1,2].map(k=>(lmB[i][k]||0)-cb[k]))}
+    S.fit={lm:lmB,c,q:hornQ(A,B)};
+  }else{
+    const s=Math.min(S.base.width,S.base.height)*.15/dist(P[234],P[454]),pc=[ANCH.reduce((a,i)=>a+P[i][0],0)/ANCH.length,ANCH.reduce((a,i)=>a+P[i][1],0)/ANCH.length];
+    S.fit={man:{a:s,b:0,tx:cx-s*pc[0],ty:cy-s*pc[1],qc:[cx,cy]}};
+  }
+  S.adj={dx:0,dy:0};S.strokes=[];setSl('scale',100);setSl('rot',0);
+  if(lmB&&S.fit.q){const ang=2*Math.acos(Math.min(1,Math.abs(S.fit.q[0])))*180/Math.PI;setSl('shape',Math.round(75+25*clamp(ang/25,0,1)))}
+  auto?fitView():focus();rerender();
+}
+function setSl(id,v){$('s_'+id).value=v;lab()}
+function lab(){for(const [id,,,,,,u] of SL)$('v_'+id).textContent=$('s_'+id).value+u}
+function focus(){
+  const T=curT(),c=ap(T,S.faceLm[1]),fw=dist(ap(T,S.faceLm[234]),ap(T,S.faceLm[454])),cvs=$('cv'),m=Math.min(cvs.clientWidth,cvs.clientHeight);
+  if(fw*S.view.z<.22*m)S.view.z=Math.min(14,.4*m/fw);
+  S.view.ox=c[0]-cvs.clientWidth/2/S.view.z;S.view.oy=c[1]-cvs.clientHeight/2/S.view.z;
+}
+
+/* ---------- Mirada: el iris del rostro pasa a la posición del iris del modelo ---------- */
+const EYES=[
+  {c:[33,133],ir:468,poly:[33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246]},
+  {c:[362,263],ir:473,poly:[362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398]}];
+function eyeFrame(L,e){
+  const a=L[e.c[0]],b=L[e.c[1]],w=Math.hypot(b[0]-a[0],b[1]-a[1])||1,ax=[(b[0]-a[0])/w,(b[1]-a[1])/w],pr=[-ax[1],ax[0]],
+    m=[(a[0]+b[0])/2,(a[1]+b[1])/2],c=L[e.ir],d=[c[0]-m[0],c[1]-m[1]];
+  let r=0;for(let k=1;k<=4;k++)r+=Math.hypot(L[e.ir+k][0]-c[0],L[e.ir+k][1]-c[1]);
+  return{w,ax,pr,m,c,r:r/4,u:(d[0]*ax[0]+d[1]*ax[1])/w,v:(d[0]*pr[0]+d[1]*pr[1])/w};
+}
+function moveIris(g2,P,B,e,k){
+  const fs=eyeFrame(P,e),fb=eyeFrame(B,e),r=fs.r,w=fs.w;
+  if(!(r>1.5))return;
+  const um=Math.max(.04,.5-r/w-.03);
+  const ut=clamp(fs.u+(fb.u-fs.u)*k,-um,um),vt=clamp(fs.v+(fb.v-fs.v)*k,fs.v-.08,fs.v+.08);
+  const tx=fs.m[0]+fs.ax[0]*ut*w+fs.pr[0]*vt*w,ty=fs.m[1]+fs.ax[1]*ut*w+fs.pr[1]*vt*w,sx=tx-fs.c[0],sy=ty-fs.c[1];
+  if(Math.hypot(sx,sy)<.3)return;
+  const poly=e.poly.map(i=>P[i]);
+  let a0=1e9,b0=1e9,a1=-1e9,b1=-1e9;
+  for(const p of poly){a0=Math.min(a0,p[0]);a1=Math.max(a1,p[0]);b0=Math.min(b0,p[1]);b1=Math.max(b1,p[1])}
+  if(b1-b0<r*.9)return;                       /* ojo casi cerrado */
+  const x0=Math.max(0,Math.floor(Math.min(a0,fs.c[0]-1.4*r,tx-1.4*r)-2)),y0=Math.max(0,Math.floor(Math.min(b0,fs.c[1]-1.4*r,ty-1.4*r)-2)),
+    x1=Math.min(g2.canvas.width,Math.ceil(Math.max(a1,fs.c[0]+1.4*r,tx+1.4*r)+2)),y1=Math.min(g2.canvas.height,Math.ceil(Math.max(b1,fs.c[1]+1.4*r,ty+1.4*r)+2)),
+    W=x1-x0,H=y1-y0;
+  if(W<4||H<4)return;
+  const img=g2.getImageData(x0,y0,W,H),O=Uint8ClampedArray.from(img.data),R=img.data;
+  const mc=cv_(W,H),mg=mc.getContext('2d',{willReadFrequently:true});mg.fillStyle='#fff';mg.beginPath();
+  poly.forEach((p,i)=>{i?mg.lineTo(p[0]-x0,p[1]-y0):mg.moveTo(p[0]-x0,p[1]-y0)});mg.closePath();mg.fill();
+  const PA=mg.getImageData(0,0,W,H).data,cx=fs.c[0]-x0,cy=fs.c[1]-y0,ux=tx-x0,uy=ty-y0;
+  /* color del blanco del ojo alrededor del iris (con su sombreado natural) */
+  let cand=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;if(PA[i+3]<200)continue;const d=Math.hypot(x+.5-cx,y+.5-cy);
+    if(d>1.2*r&&d<2.4*r)cand.push([x+.5,y+.5,.299*O[i]+.587*O[i+1]+.114*O[i+2],i])}
+  if(cand.length<6)return;
+  const ls=cand.map(q=>q[2]).sort((p,q)=>p-q),med=ls[ls.length>>1];
+  cand=cand.filter(q=>q[2]>=med*.8);
+  const stp=Math.max(1,Math.ceil(cand.length/160));cand=cand.filter((_,i)=>i%stp===0);
+  if(cand.length<4)return;
+  const sc=(x,y)=>{let sr=0,sg=0,sb=0,sw=0;const e2=(.35*r)**2;
+    for(const q of cand){const wt=1/((q[0]-x)**2+(q[1]-y)**2+e2);sr+=O[q[3]]*wt;sg+=O[q[3]+1]*wt;sb+=O[q[3]+2]*wt;sw+=wt}
+    return[sr/sw,sg/sw,sb/sw]};
+  /* color medio del iris visible (para la parte que el párpado tapaba) */
+  let mr=0,mgc=0,mb=0,mn=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;if(PA[i+3]<200)continue;if(Math.hypot(x+.5-cx,y+.5-cy)<.8*r){mr+=O[i];mgc+=O[i+1];mb+=O[i+2];mn++}}
+  const im=mn?[mr/mn*.88,mgc/mn*.88,mb/mn*.88]:[40,28,20];
+  const dr=1.25*r,df=.25*r,rp=1.08*r,pf=.16*r;
+  /* 1) borrar el iris original: queda el blanco del ojo */
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,pa=PA[i+3]/255;if(!pa)continue;
+    const a=clamp((dr-Math.hypot(x+.5-cx,y+.5-cy))/df,0,1)*pa;if(a<=0)continue;
+    const f=sc(x+.5,y+.5);for(let j=0;j<3;j++)R[i+j]=O[i+j]*(1-a)+f[j]*a}
+  /* 2) pegar el iris en la nueva posición, recortado por el párpado */
+  const smp=(fx,fy)=>{const x=clamp(fx-.5,0,W-1.001),y=clamp(fy-.5,0,H-1.001),xi=x|0,yi=y|0,tx2=x-xi,ty2=y-yi,o=[0,0,0];
+    for(let j=0;j<3;j++){const p00=O[(yi*W+xi)*4+j],p10=O[(yi*W+xi+1)*4+j],p01=O[((yi+1)*W+xi)*4+j],p11=O[((yi+1)*W+xi+1)*4+j];o[j]=(p00*(1-tx2)+p10*tx2)*(1-ty2)+(p01*(1-tx2)+p11*tx2)*ty2}return o};
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,pa=PA[i+3]/255;if(!pa)continue;
+    const a=clamp((rp-Math.hypot(x+.5-ux,y+.5-uy))/pf,0,1)*pa;if(a<=0)continue;
+    const qx=x+.5-sx,qy=y+.5-sy,ix=Math.round(qx-.5),iy=Math.round(qy-.5);
+    const vis=ix>=0&&iy>=0&&ix<W&&iy<H&&PA[(iy*W+ix)*4+3]>=128;
+    const c=vis?smp(qx,qy):im;for(let j=0;j<3;j++)R[i+j]=R[i+j]*(1-a)+c[j]*a}
+  /*SCLERA*/ /* blanco del ojo: menos rosado y algo más luminoso, como en un retoque profesional */
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,pa=PA[i+3]/255;if(!pa)continue;
+    const aw=clamp((Math.hypot(x+.5-ux,y+.5-uy)-1.05*r)/(.25*r),0,1)*pa;if(aw<=0)continue;
+    const L=.299*R[i]+.587*R[i+1]+.114*R[i+2],lw=clamp((L-med*.7)/(med*.3+1),0,1),a=aw*lw*.55,tg=Math.min(255,L*1.05);
+    for(let j=0;j<3;j++)R[i+j]=R[i+j]*(1-a)+tg*a}
+  g2.putImageData(img,x0,y0);
+}
+function srcFace(){
+  const k=V().gaze/100,B=S.fit&&S.fit.lm,P=S.faceLm;
+  if(k<=0||!B||!P||P.length<478||B.length<478)return S.face;
+  const z=S.gz;if(z&&z.B===B&&z.k===k&&z.f===S.face)return z.c;
+  const c=cv_(S.face.width,S.face.height),g2=c.getContext('2d',{willReadFrequently:true});g2.drawImage(S.face,0,0);
+  for(const e of EYES){try{moveIris(g2,P,B,e,k)}catch(err){console.warn('mirada',err)}}
+  S.gz={B,k,f:S.face,c};return c;
+}
+
+/* ---------- Procesado de píxeles ---------- */
+function bpass(s,d,w,h,r,vt){
+  const len=vt?h:w,cnt=vt?w:h,st=vt?w:1,ls=vt?1:w,dn=2*r+1;
+  for(let j=0;j<cnt;j++){const o=j*ls;let sum=0;
+    for(let i=-r;i<=r;i++)sum+=s[o+clamp(i,0,len-1)*st];
+    for(let i=0;i<len;i++){d[o+i*st]=sum/dn;sum+=s[o+Math.min(len-1,i+r+1)*st]-s[o+Math.max(0,i-r)*st]}}
+}
+function blur(a,w,h,r){r=Math.round(r);if(r<1)return a;const t=new Float32Array(a.length);for(let k=0;k<3;k++){bpass(a,t,w,h,r,0);bpass(t,a,w,h,r,1)}return a}
+const ycc=(r,g,b,o)=>{o[0]=.299*r+.587*g+.114*b;o[1]=128-.168736*r-.331264*g+.5*b;o[2]=128+.5*r-.418688*g-.081312*b};
+function prescale(s){
+  const src=srcFace();if(S.pcSrc!==src){pcache.clear();S.pcSrc=src}
+  let lvl=0,ratio=1,cur=src;
+  while(s*ratio<=.5&&cur.width>96){lvl++;let n=pcache.get(lvl);
+    if(!n){n=cv_(Math.ceil(cur.width/2),Math.ceil(cur.height/2));const g=n.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(cur,0,0,n.width,n.height);pcache.set(lvl,n)}
+    cur=n;ratio=S.face.width/cur.width}
+  return{img:cur,ratio};
+}
+/* rellena los huecos de textura (triángulos descartados, costuras) con la piel vecina: pirámide push-pull */
+function pushPull(src){
+  const W=src.width,H=src.height,lv=[src];let c=src;
+  while(c.width>2&&c.height>2&&lv.length<10){const n=cv_(Math.max(1,c.width>>1),Math.max(1,c.height>>1)),g=n.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(c,0,0,n.width,n.height);lv.push(n);c=n}
+  const out=cv_(W,H),g=out.getContext('2d',{willReadFrequently:true});g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+  for(let i=lv.length-1;i>=0;i--)g.drawImage(lv[i],0,0,W,H);
+  return out;
+}
+function composite(maxDim){
+  if(!S.base||!S.face||!S.fit)return null;
+  const v=V(),T=curT(),sh=S.fit.lm?v.shape/100:0,D=destPts(sh),poly=OVAL.map(i=>D[i]),fw=dist(D[234],D[454]);
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const p of poly){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
+  const m=fw*.4,rx=Math.max(0,Math.floor(x0-m)),ry=Math.max(0,Math.floor(y0-m)),rx1=Math.min(S.base.width,Math.ceil(x1+m)),ry1=Math.min(S.base.height,Math.ceil(y1+m)),rw=rx1-rx,rh=ry1-ry;
+  if(rw<8||rh<8)return null;
+  const ws=Math.min(1,maxDim/Math.max(rw,rh)),W=Math.max(1,Math.round(rw*ws)),H=Math.max(1,Math.round(rh*ws)),n=W*H;
+  const ef=fw*ws*v.erode/100,ff=fw*ws*v.feather/100;
+  /* rostro alineado */
+  const pr=prescale(Math.hypot(T.a,T.b)*ws),sc=cv_(W,H),sg=sc.getContext('2d',{willReadFrequently:true});
+  sg.imageSmoothingQuality='high';const k=ws*pr.ratio;
+  const rot=!!S.fit.q&&v.turn>0;if(sh>0||rot)warpTris(sg,pr,D,rx,ry,ws,rot);else{sg.setTransform(T.a*k,T.b*k,-T.b*k,T.a*k,(T.tx-rx)*ws,(T.ty-ry)*ws);sg.drawImage(pr.img,0,0)}
+  const scf=pushPull(sc),Sd=scf.getContext('2d',{willReadFrequently:true}).getImageData(0,0,W,H).data; /*PUSHPULL*/
+  const bc=cv_(W,H),bg=bc.getContext('2d',{willReadFrequently:true});bg.imageSmoothingQuality='high';bg.drawImage(S.base,rx,ry,rw,rh,0,0,W,H);
+  const Bd=bg.getImageData(0,0,W,H).data;
+  /* máscara */
+  const mc=cv_(W,H),mg=mc.getContext('2d',{willReadFrequently:true});
+  mg.fillStyle='#fff';mg.beginPath();poly.forEach((p,i)=>{const x=(p[0]-rx)*ws,y=(p[1]-ry)*ws;i?mg.lineTo(x,y):mg.moveTo(x,y)});mg.closePath();mg.fill();
+  if(ef>0){mg.globalCompositeOperation='destination-out';mg.lineWidth=ef*2;mg.lineJoin='round';mg.strokeStyle='#000';mg.stroke()}
+  mg.lineCap=mg.lineJoin='round';mg.strokeStyle='#fff';
+  for(const s of S.strokes){
+    mg.globalCompositeOperation=s.add?'source-over':'destination-out';mg.lineWidth=s.r*2*ws;mg.beginPath();
+    for(let i=0;i<s.p.length;i+=2){const x=(s.p[i]-rx)*ws,y=(s.p[i+1]-ry)*ws;i?mg.lineTo(x,y):mg.moveTo(x,y)}mg.stroke();
+  }
+  const Md=mg.getImageData(0,0,W,H).data,Mh=new Float32Array(n);
+  for(let p=0;p<n;p++)Mh[p]=Md[p*4+3]/255*Math.min(1,Sd[p*4+3]/255*1.25);
+
+  /*AUTOFOREHEAD*/ /* frente limpia + cabello del modelo: automático */
+  {
+    const lmM=S.fit.lm,a0=D[10],a1=D[152],fh=Math.hypot(a1[0]-a0[0],a1[1]-a0[1])||1,au=[(a1[0]-a0[0])/fh,(a1[1]-a0[1])/fh];
+    const sB=((D[105][0]+D[334][0])/2-a0[0])*au[0]+((D[105][1]+D[334][1])/2-a0[1])*au[1]-.03*fh;
+    let ref=null;const t3=[0,0,0];
+    if(lmM){const ys=[],cbs=[],crs=[],rr=Math.max(2,Math.round(.045*fw*ws));
+      for(const li of [50,280,205,425]){const cx=Math.round((lmM[li][0]-rx)*ws),cy=Math.round((lmM[li][1]-ry)*ws);
+        for(let y=Math.max(0,cy-rr);y<Math.min(H,cy+rr);y++)for(let x=Math.max(0,cx-rr);x<Math.min(W,cx+rr);x++){const q=(y*W+x)*4;ycc(Bd[q],Bd[q+1],Bd[q+2],t3);ys.push(t3[0]);cbs.push(t3[1]);crs.push(t3[2])}}
+      if(ys.length>30){const md=a=>a.slice().sort((p,q)=>p-q)[a.length>>1];ref=[md(ys),md(cbs),md(crs)]}}
+    const Lr=.17*fh*ws,hm=new Float32Array(n);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const p=y*W+x;if(Mh[p]<=0)continue;
+      const s=(x/ws+rx-a0[0])*au[0]+(y/ws+ry-a0[1])*au[1];let m=1;const sr=s*ws/Lr;
+      if(sr<1)m=sr<=0?0:sr*sr*(3-2*sr);
+      if(ref&&s<sB){const q=p*4;ycc(Bd[q],Bd[q+1],Bd[q+2],t3);const dk=(ref[0]-t3[0])/Math.max(20,ref[0]),dc=Math.hypot(t3[1]-ref[1],t3[2]-ref[2]);
+        hm[p]=Math.max(clamp((dk-.30)/.18,0,1),dk>.18?clamp((dc-14)/14,0,1)*clamp((dk-.18)/.12,0,1):0)}
+      Mh[p]*=m}
+    if(ref){blur(hm,W,H,Math.max(1,fw*ws*.012));for(let p=0;p<n;p++)Mh[p]*=1-clamp(hm[p]*1.3,0,1)}
+  }
+  const A=blur(Float32Array.from(Mh),W,H,Math.max(1,ff*.5));
+  const Sr=new Float32Array(n),Sg=new Float32Array(n),Sb=new Float32Array(n);
+  for(let p=0;p<n;p++){Sr[p]=Sd[p*4];Sg[p]=Sd[p*4+1];Sb[p]=Sd[p*4+2]}
+  /* igualar color y luz (YCbCr: media y desviación dentro del rostro) */
+  if(v.color>0||v.tone>0){
+    const cs=[v.color/100,v.tone/100,v.tone/100],a=[0,0,0],b=[0,0,0],qa=[0,0,0],qb=[0,0,0],ta=[0,0,0],tb=[0,0,0];let N=0;
+    for(let p=0;p<n;p++)if(Mh[p]>.9){ycc(Sr[p],Sg[p],Sb[p],ta);ycc(Bd[p*4],Bd[p*4+1],Bd[p*4+2],tb);N++;for(let j=0;j<3;j++){a[j]+=ta[j];b[j]+=tb[j];qa[j]+=ta[j]*ta[j];qb[j]+=tb[j]*tb[j]}}
+    if(N>20){
+      const mA=[],mB=[],rt=[];
+      for(let j=0;j<3;j++){mA[j]=a[j]/N;mB[j]=b[j]/N;const sA=Math.sqrt(Math.max(1e-3,qa[j]/N-mA[j]*mA[j])),sB=Math.sqrt(Math.max(1e-3,qb[j]/N-mB[j]*mB[j]));rt[j]=clamp(sB/sA,j?.05:.9,j?1:1.5)}
+      if(Math.hypot(mB[1]-128,mB[2]-128)<14){cs[1]=cs[2]=1}
+      const gn=rt.map((r,j)=>1+(r-1)*cs[j]);
+      for(let p=0;p<n;p++){ycc(Sr[p],Sg[p],Sb[p],ta);
+        for(let j=0;j<3;j++)ta[j]=(ta[j]-mA[j])*gn[j]+mA[j]+(mB[j]-mA[j])*cs[j];
+        const cb=ta[1]-128,cr=ta[2]-128;Sr[p]=ta[0]+1.402*cr;Sg[p]=ta[0]-.344136*cb-.714136*cr;Sb[p]=ta[0]+1.772*cb}
+    }
+  }
+  if(v.soft>0){const r=v.soft*ws;blur(Sr,W,H,r);blur(Sg,W,H,r);blur(Sb,W,H,r)}
+  if(v.detail>0){const am=v.detail/100*1.1,r=Math.max(1,fw*ws*.011);for(const P of [Sr,Sg,Sb]){const b=blur(Float32Array.from(P),W,H,r);for(let p=0;p<n;p++)P[p]+=am*(P[p]-b[p])}}
+  /* clonación sin costuras: membrana armónica de la diferencia en el borde */
+  let mem=null;const g=Math.max(1,Math.ceil(Math.max(W,H)/100)),gw=Math.ceil(W/g),gh=Math.ceil(H/g);
+  if(v.blend>0){
+    const cnt=new Float32Array(gw*gh),ds=[0,1,2].map(()=>new Float32Array(gw*gh));
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const p=y*W+x;if(Mh[p]>.5){const c=((y/g)|0)*gw+((x/g)|0);cnt[c]++;ds[0][c]+=Bd[p*4]-Sr[p];ds[1][c]+=Bd[p*4+1]-Sg[p];ds[2][c]+=Bd[p*4+2]-Sb[p]}}
+    const inO=new Uint8Array(gw*gh),bd=new Uint8Array(gw*gh);
+    for(let c=0;c<gw*gh;c++)inO[c]=cnt[c]>=g*g*.4?1:0;
+    const mean=[0,0,0];let nb=0;
+    for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const c=y*gw+x;if(!inO[c])continue;
+      if(x==0||y==0||x==gw-1||y==gh-1||!inO[c-1]||!inO[c+1]||!inO[c-gw]||!inO[c+gw]){bd[c]=1;nb++;for(let j=0;j<3;j++){ds[j][c]=clamp(ds[j][c]/cnt[c],-80,80);mean[j]+=ds[j][c]}}}
+    if(nb>0){
+      for(let c=0;c<gw*gh;c++){if(inO[c]&&!bd[c])for(let j=0;j<3;j++)ds[j][c]=mean[j]/nb;else if(!inO[c])for(let j=0;j<3;j++)ds[j][c]=0}
+      for(let j=0;j<3;j++)for(let c=0;c<gw*gh;c++)if(inO[c]&&bd[c]===0)ds[j][c]=mean[j]/nb;
+      for(let it=0;it<260;it++)for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){const c=y*gw+x;if(!inO[c]||bd[c])continue;
+        for(let j=0;j<3;j++){const d=ds[j];d[c]+=1.7*((d[c-1]+d[c+1]+d[c-gw]+d[c+gw])/4-d[c])}}
+      /* extender hacia fuera para el borde suavizado */
+      const has=Uint8Array.from(inO);
+      for(let pass=0;pass<4;pass++){const nh=Uint8Array.from(has);
+        for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const c=y*gw+x;if(has[c])continue;let s=[0,0,0],q=0;
+          for(const o of [[-1,0],[1,0],[0,-1],[0,1]]){const xx=x+o[0],yy=y+o[1];if(xx<0||yy<0||xx>=gw||yy>=gh)continue;const e=yy*gw+xx;if(has[e]){q++;for(let j=0;j<3;j++)s[j]+=ds[j][e]}}
+          if(q){for(let j=0;j<3;j++)ds[j][c]=s[j]/q;nh[c]=1}}
+        has.set(nh)}
+      mem=ds;
+    }
+  }
+  let fo=null;if(mem){fo=blur(Float32Array.from(Mh),W,H,Math.max(2,fw*ws*.16));for(let p=0;p<n;p++)fo[p]=clamp((.95-fo[p])/.45,0,1)}
+  /* composición final */
+  const X0=new Int32Array(W),X1=new Int32Array(W),FX=new Float32Array(W);
+  for(let x=0;x<W;x++){const q=(x+.5)/g-.5,i=Math.floor(q);X0[x]=clamp(i,0,gw-1);X1[x]=clamp(i+1,0,gw-1);FX[x]=q-i}
+  const out=new ImageData(W,H),o=out.data,mb=v.blend/100,br=1+v.bright/100;let seed=1234567;
+  const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+  for(let y=0;y<H;y++){
+    const q=(y+.5)/g-.5,i=Math.floor(q),ya=clamp(i,0,gh-1)*gw,yb=clamp(i+1,0,gh-1)*gw,fy=q-i;
+    for(let x=0;x<W;x++){
+      const p=y*W+x,p4=p*4;let m0=0,m1=0,m2=0;
+      if(mem){const fx=FX[x],a=X0[x],b=X1[x],mf=mb*fo[p];
+        m0=((mem[0][ya+a]*(1-fx)+mem[0][ya+b]*fx)*(1-fy)+(mem[0][yb+a]*(1-fx)+mem[0][yb+b]*fx)*fy)*mf;
+        m1=((mem[1][ya+a]*(1-fx)+mem[1][ya+b]*fx)*(1-fy)+(mem[1][yb+a]*(1-fx)+mem[1][yb+b]*fx)*fy)*mf;
+        m2=((mem[2][ya+a]*(1-fx)+mem[2][ya+b]*fx)*(1-fy)+(mem[2][yb+a]*(1-fx)+mem[2][yb+b]*fx)*fy)*mf}
+      const nz=v.grain?(rnd()+rnd()+rnd()-1.5)*v.grain*2:0;
+      o[p4]=(Sr[p]+m0)*br+nz;o[p4+1]=(Sg[p]+m1)*br+nz;o[p4+2]=(Sb[p]+m2)*br+nz;o[p4+3]=A[p]*255;
+    }
+  }
+  const pc=cv_(W,H);pc.getContext('2d').putImageData(out,0,0);
+  return{c:pc,rx,ry,rw,rh,poly};
+}
+
+/* ---------- Vista ---------- */
+const cvs=$('cv'),ctx=cvs.getContext('2d');
+function fitView(){
+  if(!S.base)return;const w=cvs.clientWidth,h=cvs.clientHeight,z=Math.min(w/S.base.width,h/S.base.height)*.97;
+  S.view={z,ox:-(w/z-S.base.width)/2,oy:-(h/z-S.base.height)/2};
+}
+function draw(){
+  const d=devicePixelRatio||1,{z,ox,oy}=S.view;
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#101114';ctx.fillRect(0,0,cvs.width,cvs.height);
+  if(!S.base){ctx.fillStyle='#777a82';ctx.font=`${14*d}px system-ui`;ctx.textAlign='center';ctx.fillText('Sube la foto base para comenzar',cvs.width/2,cvs.height/2);return}
+  ctx.setTransform(z*d,0,0,z*d,-ox*z*d,-oy*z*d);ctx.imageSmoothingEnabled=z<3;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(S.base,0,0);
+  if(S.patch&&!S.showOrig)ctx.drawImage(S.patch.c,S.patch.rx,S.patch.ry,S.patch.rw,S.patch.rh);
+  ctx.lineWidth=1.5/z;
+  if(S.guide){
+    ctx.setLineDash([5/z,4/z]);
+    S.cands.forEach(c=>{ctx.strokeStyle='rgba(232,176,74,.45)';ctx.beginPath();c.poly.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.stroke()});
+    if(S.fit){ctx.strokeStyle='#e8b04a';ctx.setLineDash([]);ctx.beginPath();ovalPoly().forEach((p,j)=>j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.stroke()}
+    ctx.setLineDash([]);
+  }
+  if(S.tool!=='move'&&S.hover){ctx.strokeStyle=S.tool==='add'?'#8fd19e':'#ef7b6c';ctx.beginPath();ctx.arc(S.hover[0],S.hover[1],V().brush/2/z,0,7);ctx.stroke()}
+  $('info').textContent=S.base?`${S.base.width}×${S.base.height} px · zoom ${Math.round(z*100)}%`:'';
+}
+let raf=0,tFull=0;
+function rerender(){
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{S.patch=composite(650);draw()});
+  clearTimeout(tFull);tFull=setTimeout(()=>{S.patch=composite(2600);draw()},260);
+}
+new ResizeObserver(()=>{const d=devicePixelRatio||1;cvs.width=Math.max(1,Math.round(cvs.clientWidth*d));cvs.height=Math.max(1,Math.round(cvs.clientHeight*d));if(!S.view.set&&S.base){fitView();S.view.set=true}draw()}).observe(cvs);
+
+/* ---------- Carga ---------- */
+const load=f=>new Promise((res,rej)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{const k=Math.min(1,2560/Math.max(i.naturalWidth,i.naturalHeight)),c=cv_(Math.round(i.naturalWidth*k),Math.round(i.naturalHeight*k));c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c)};i.onerror=()=>rej(new Error('Imagen inválida'));i.src=u});
+function after(){
+  if(S.scanning||S.faceBusy||!S.base||!S.face)return;
+  if(!S.faceLm){st("No se detectó un rostro en la foto del rostro. Usa una foto de frente y nítida.","err");return}
+  if(!S.cands.length){st("No se detectó el rostro del modelo. Haz clic sobre su cara.","err");return}
+  const mx=Math.max(...S.cands.map(c=>c.w)),cx=S.base.width/2,cy=S.base.height/2;
+  const best=S.cands.filter(c=>c.w>=.7*mx).sort((a,b)=>Math.hypot(a.cx-cx,a.cy-cy)-Math.hypot(b.cx-cx,b.cy-cy))[0];
+  place(best.lm,0,0,true);
+  const P0=S.faceLm,yaw0=Math.abs(P0[1][0]-(P0[234][0]+P0[454][0])/2)/Math.max(1,dist(P0[234],P0[454])),warn=yaw0>.1?" Aviso: la foto del rostro no está de frente; con una foto frontal el resultado mejora mucho.":"";
+  st((S.cands.length>1?"Listo. Había varios rostros: se usó el principal. Si no es ese, haz clic en el correcto.":(window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initData?"Listo. Toca «Enviar al chat» para recibirlo en Telegram.":"Listo. Ya puedes descargar tu imagen."))+warn,"ok");
+  if(window.onMontajeReady)window.onMontajeReady();
+}
+$('baseF').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{S.base=await load(f)}catch(x){st(x.message,"err");return}
+  S.fit=null;S.patch=null;S.cands=[];S.strokes=[];S.view.set=true;fitView();draw();
+  S.scanning=true;st("Buscando el rostro del modelo…");await ready;await tick();
+  if(!S.lmk){S.scanning=S.faceBusy=false;st("El motor de detección no está disponible.","err");return}
+  S.cands=await scan(S.base,true);S.scanning=false;draw();after();
+};
+$('faceF').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{S.face=await load(f)}catch(x){st(x.message,"err");return}
+  pcache.clear();S.gz=null;S.pcSrc=null;S.tris=null;S.faceLm=null;S.fit=null;S.patch=null;S.faceBusy=true;st("Analizando el rostro…");await ready;await tick();
+  if(!S.lmk){S.scanning=S.faceBusy=false;st("El motor de detección no está disponible.","err");return}
+  const l=(await scan(S.face,false)).sort((a,b)=>b.w-a.w);
+  S.faceLm=l[0]?l[0].lm:null;S.faceBusy=false;after();draw();
+};
+
+/* ---------- Interacción ---------- */
+const bpos=e=>{const r=cvs.getBoundingClientRect();return[S.view.ox+(e.clientX-r.left)/S.view.z,S.view.oy+(e.clientY-r.top)/S.view.z]};
+let drag=null;
+cvs.oncontextmenu=e=>e.preventDefault();
+cvs.onpointerdown=e=>{
+  if(!S.base)return;cvs.setPointerCapture(e.pointerId);
+  const b=bpos(e);let mode='pan';
+  if(e.button===0){
+    if(S.tool!=='move'&&S.fit){mode='brush';S.strokes.push({add:S.tool==='add',r:V().brush/2/S.view.z,p:[b[0],b[1],b[0],b[1]]});rerender()}
+    else if(S.fit&&inPoly(b,ovalPoly()))mode='face';
+    else mode='click';
+  }
+  drag={x:e.clientX,y:e.clientY,b,mode,adj:{...S.adj},ov:{ox:S.view.ox,oy:S.view.oy},moved:false};
+};
+cvs.onpointermove=e=>{
+  const b=bpos(e);S.hover=b;
+  if(!drag){if(S.tool!=='move')draw();return}
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>4)drag.moved=true;
+  if(drag.mode==='face'){S.adj.dx=drag.adj.dx+(b[0]-drag.b[0]);S.adj.dy=drag.adj.dy+(b[1]-drag.b[1]);rerender()}
+  else if(drag.mode==='brush'){const s=S.strokes[S.strokes.length-1];s.p.push(b[0],b[1]);rerender()}
+  else if(drag.moved){S.view.ox=drag.ov.ox-dx/S.view.z;S.view.oy=drag.ov.oy-dy/S.view.z;draw()}
+};
+cvs.onpointerup=async e=>{
+  const d=drag;drag=null;if(!d)return;
+  if(d.mode==='click'&&!d.moved){
+    if(!S.face||!S.faceLm){st("Sube primero la foto del rostro.","err");return}
+    st("Detectando el rostro del modelo…");await tick();
+    const lm=await detectAt(d.b[0],d.b[1]);
+    if(lm){place(lm);st("Rostro alineado por puntos faciales. Ajusta escala, borde y color si hace falta.","ok")}
+    else{place(null,d.b[0],d.b[1]);st("No se detectaron puntos faciales ahí. Colocado a mano: ajusta Escala, Rotación y arrastra.","err")}
+  }
+};
+cvs.onpointerleave=()=>{S.hover=null;draw()};
+cvs.onwheel=e=>{
+  e.preventDefault();if(!S.base)return;const r=cvs.getBoundingClientRect(),cx=e.clientX-r.left,cy=e.clientY-r.top,v=S.view;
+  const nz=clamp(v.z*Math.exp(-e.deltaY*.0015),.05,24);
+  v.ox+=cx/v.z-cx/nz;v.oy+=cy/v.z-cy/nz;v.z=nz;draw();
+};
+window.addEventListener('keydown',e=>{
+  if(!S.fit||/INPUT|TEXTAREA/.test(document.activeElement.tagName)&&document.activeElement.type!=='range')return;
+  const s=(e.shiftKey?10:2)/S.view.z,m={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,-s],ArrowDown:[0,s]}[e.key];
+  if(m){e.preventDefault();S.adj.dx+=m[0];S.adj.dy+=m[1];rerender()}
+});
+SL.forEach(a=>$('s_'+a[0]).addEventListener('input',()=>{lab();if(a[0]!=='brush')rerender();else draw()}));
+$('tools').onclick=e=>{const t=e.target.dataset.t;if(!t)return;S.tool=t;[...$('tools').children].forEach(b=>b.classList.toggle('on',b===e.target));cvs.style.cursor=t==='move'?'crosshair':'none';draw()};
+$('undo').onclick=()=>{S.strokes.pop();rerender()};
+$('reset').onclick=()=>{SL.forEach(a=>{if(a[0]!=='brush')$('s_'+a[0]).value=a[5]});lab();S.adj={dx:0,dy:0};S.strokes=[];if(S.fit)rerender()};
+$('guide').onclick=e=>{S.guide=!S.guide;e.target.classList.toggle('on',S.guide);draw()};
+$('fit').onclick=()=>{fitView();draw()};
+const so=v=>{S.showOrig=v;draw()};
+$('orig').onpointerdown=()=>so(true);$('orig').onpointerup=$('orig').onpointerleave=()=>so(false);
+function resultCanvas(){
+  if(!S.base||!S.face||!S.fit)return null;
+  const P=composite(Infinity);if(!P)return null;
+  const c=cv_(S.base.width,S.base.height),g=c.getContext('2d');g.drawImage(S.base,0,0);g.drawImage(P.c,P.rx,P.ry,P.rw,P.rh);return c;
+}
+const toBlob=(c,t,q)=>new Promise(r=>c.toBlob(r,t,q));
+$('exp').onclick=()=>{
+  if(!S.base||!S.face||!S.fit){st("Sube primero las dos fotos.","err");return}
+  st("Generando imagen a resolución original…");
+  setTimeout(async()=>{
+    const c=resultCanvas();if(!c){st("No se pudo generar el resultado.","err");return}
+    const b=await toBlob(c,'image/png');if(!b){st("No se pudo crear el PNG (imagen demasiado grande).","err");return}
+    const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='montaje.png';a.click();setTimeout(()=>URL.revokeObjectURL(u),4000);
+    st(`Exportado ${c.width}×${c.height} px.`,"ok");
+  },30);
+};
+
+/* ---------- Telegram Mini App ---------- */
+const tg=window.Telegram&&window.Telegram.WebApp,inTg=!!(tg&&tg.initData);
+if(inTg){
+  document.documentElement.classList.add('in-tg');
+  try{tg.ready();tg.expand();if(tg.disableVerticalSwipes)tg.disableVerticalSwipes()}catch(e){}
+  const theme=()=>{const t=tg.themeParams||{},r=document.documentElement.style,set=(k,v)=>{if(v)r.setProperty(k,v)};
+    set('--bg',t.bg_color);set('--pn',t.secondary_bg_color);set('--in',t.section_bg_color||t.secondary_bg_color);
+    set('--bd',t.section_separator_color||t.hint_color);set('--tx',t.text_color);set('--mu',t.hint_color);set('--ac',t.button_color);set('--act',t.button_text_color)};
+  theme();if(tg.onEvent)tg.onEvent('themeChanged',theme);
+}
+async function sendToChat(){
+  if(S.sending)return;S.sending=true;
+  try{
+    st("Generando imagen…");tg.MainButton.showProgress(false);await tick();
+    const c=resultCanvas();if(!c)throw new Error("sube primero las dos fotos");
+    let b=await toBlob(c,'image/png');if(!b||b.size>9.5e6)b=await toBlob(c,'image/jpeg',.93);
+    if(!b)throw new Error("imagen demasiado grande");
+    st("Enviando al chat…");
+    const fd=new FormData();fd.append('photo',b,b.type==='image/png'?'montaje.png':'montaje.jpg');
+    const r=await fetch('/api/send',{method:'POST',headers:{'X-Telegram-Init-Data':tg.initData},body:fd});
+    const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.error||('error '+r.status));
+    st("Enviado: ya está en tu chat con el bot.","ok");if(tg.HapticFeedback)tg.HapticFeedback.notificationOccurred('success');
+  }catch(e){st("No se pudo enviar: "+e.message,"err");if(tg.HapticFeedback)tg.HapticFeedback.notificationOccurred('error')}
+  finally{S.sending=false;tg.MainButton.hideProgress()}
+}
+if(inTg)tg.MainButton.onClick(sendToChat);
+window.onMontajeReady=()=>{if(inTg){tg.MainButton.setText('Enviar al chat');tg.MainButton.show()}};
+lab();draw();
+</script>
+</body>
+</html>
