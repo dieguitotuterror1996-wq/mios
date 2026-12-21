@@ -19,13 +19,15 @@ PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 TG_API = os.environ.get("TELEGRAM_API", "https://api.telegram.org")
 WEBHOOK_SECRET = hashlib.sha256(("wh:" + BOT_TOKEN).encode()).hexdigest()[:32]
 INDEX = Path(__file__).parent / "static" / "index.html"
-MAX_BYTES = 15 * 1024 * 1024
+MAX_PHOTO = 10 * 1024 * 1024
+MAX_ORIG = 45 * 1024 * 1024
 MAX_AGE = 24 * 3600          # la sesión de Telegram debe tener menos de 24 h
 COOLDOWN = 3.0               # segundos mínimos entre envíos de un mismo usuario
 _last = {}
 
 log = logging.getLogger("montaje")
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # evita que el token salga en los registros
 
 
 def validate_init_data(init_data: str, token: str, max_age: int = MAX_AGE):
@@ -87,8 +89,17 @@ async def healthz():
     return {"ok": True}
 
 
+def _kind(data: bytes):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png", "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg", "image/jpeg"
+    return None
+
+
 @app.post("/api/send")
-async def send(photo: UploadFile = File(...), x_telegram_init_data: str = Header("")):
+async def send(photo: UploadFile = File(...), original: UploadFile = File(None),
+               x_telegram_init_data: str = Header("")):
     user = validate_init_data(x_telegram_init_data, BOT_TOKEN)
     if not user:
         return JSONResponse({"ok": False, "error": "sesión de Telegram no válida, vuelve a abrir la app"}, 401)
@@ -97,26 +108,28 @@ async def send(photo: UploadFile = File(...), x_telegram_init_data: str = Header
     if now - _last.get(uid, 0) < COOLDOWN:
         return JSONResponse({"ok": False, "error": "espera unos segundos"}, 429)
     _last[uid] = now
-    data = await photo.read(MAX_BYTES + 1)
-    if not data or len(data) > MAX_BYTES:
-        return JSONResponse({"ok": False, "error": "imagen vacía o demasiado grande"}, 413)
-    is_png = data[:8] == b"\x89PNG\r\n\x1a\n"
-    is_jpg = data[:3] == b"\xff\xd8\xff"
-    if not (is_png or is_jpg):
-        return JSONResponse({"ok": False, "error": "formato no válido"}, 400)
-    ext, mime = ("png", "image/png") if is_png else ("jpg", "image/jpeg")
-    async with httpx.AsyncClient(timeout=60) as c:
+    pdata = await photo.read(MAX_PHOTO + 1)
+    if not pdata or len(pdata) > MAX_PHOTO or not _kind(pdata):
+        return JSONResponse({"ok": False, "error": "vista previa vacía, grande o con formato no válido"}, 400)
+    odata = None
+    if original is not None:
+        odata = await original.read(MAX_ORIG + 1)
+        if not odata or len(odata) > MAX_ORIG or not _kind(odata):
+            return JSONResponse({"ok": False, "error": "original vacío, grande o con formato no válido"}, 400)
+    pext, pmime = _kind(pdata)
+    async with httpx.AsyncClient(timeout=120) as c:
         try:
             r = await tg_call(c, "sendPhoto", data={"chat_id": uid, "caption": "Tu montaje facial"},
-                              files={"photo": (f"montaje.{ext}", data, mime)})
+                              files={"photo": (f"montaje.{pext}", pdata, pmime)})
             sent = r.status_code == 200
-            if sent and is_png:  # además, el original sin compresión
-                await tg_call(c, "sendDocument", data={"chat_id": uid, "caption": "Original sin compresión"},
-                              files={"document": (f"montaje.{ext}", data, mime)})
-            if not sent:  # p. ej. dimensiones no válidas para foto: se manda como archivo
-                r = await tg_call(c, "sendDocument", data={"chat_id": uid, "caption": "Tu montaje facial"},
-                                  files={"document": (f"montaje.{ext}", data, mime)})
-                sent = r.status_code == 200
+            doc = odata or (None if sent else pdata)
+            if doc:
+                dext, dmime = _kind(doc)
+                r2 = await tg_call(c, "sendDocument",
+                                   data={"chat_id": uid, "caption": "Original en alta resolución, sin compresión"},
+                                   files={"document": (f"montaje.{dext}", doc, dmime)})
+                sent = sent or r2.status_code == 200
+                r = r if r.status_code != 200 else r2
         except httpx.HTTPError as e:
             log.error("Telegram no respondió: %s", e)
             return JSONResponse({"ok": False, "error": "Telegram no respondió"}, 502)
