@@ -81,7 +81,7 @@ import {FaceLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@medi
 const $=id=>document.getElementById(id);
 const OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
 const ANCH=[33,133,362,263,1,61,291,168];
-const SL=[['scale','Escala',30,400,1,100,'%'],['rot','Rotación',-30,30,.5,0,'°'],['turn','Girar cabeza como el modelo',0,100,1,100,'%'],['gaze','Mirada igual al modelo',0,100,1,100,'%'],['shape','Expresión y forma del modelo',0,100,1,100,'%'],['erode','Contorno hacia adentro',0,20,.5,6,'%'],['feather','Suavizado de borde',1,30,.5,9,'%'],['color','Igualar luz (exposición)',0,100,1,90,'%'],['tone','Adoptar tono de piel del modelo',0,100,1,80,'%'],['blend','Fusión de bordes',0,100,1,100,'%'],['bright','Brillo',-30,30,1,0,''],['soft','Desenfoque del rostro',0,4,.1,0,' px'],['detail','Textura y nitidez',0,100,1,50,'%'],['grain','Grano',0,12,.5,2.5,''],['brush','Tamaño del pincel',4,90,1,24,' px']];
+const SL=[['scale','Escala',30,400,1,100,'%'],['rot','Rotación',-30,30,.5,0,'°'],['turn','Girar cabeza como el modelo',0,100,1,100,'%'],['gaze','Mirada igual al modelo',0,100,1,100,'%'],['shape','Expresión y forma del modelo',0,100,1,100,'%'],['erode','Contorno hacia adentro',0,20,.5,6,'%'],['feather','Suavizado de borde',1,30,.5,9,'%'],['color','Igualar luz (exposición)',0,100,1,90,'%'],['relight','Luz y sombras del modelo',0,100,1,70,'%'],['tone','Adoptar tono de piel del modelo',0,100,1,80,'%'],['blend','Fusión de bordes',0,100,1,100,'%'],['bright','Brillo',-30,30,1,0,''],['soft','Desenfoque del rostro',0,4,.1,0,' px'],['detail','Textura y nitidez',0,100,1,50,'%'],['grain','Grano',0,12,.5,2.5,''],['brush','Tamaño del pincel',4,90,1,24,' px']];
 $('sl').innerHTML=SL.map(([id,l,mn,mx,s,v,u])=>`<label for="s_${id}">${l}<b id="v_${id}">${v}${u}</b></label><input type="range" id="s_${id}" min="${mn}" max="${mx}" step="${s}" value="${v}">`).join('');
 const V=()=>Object.fromEntries(SL.map(a=>[a[0],+$('s_'+a[0]).value]));
 const cv_=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
@@ -414,6 +414,17 @@ function composite(maxDim){
         const cb=ta[1]-128,cr=ta[2]-128;Sr[p]=ta[0]+1.402*cr;Sg[p]=ta[0]-.344136*cb-.714136*cr;Sb[p]=ta[0]+1.772*cb}
     }
   }
+  /*RELIGHT*/ /* luz y sombras del modelo: su iluminación de baja frecuencia se aplica al rostro */
+  if(v.relight>0){
+    const rl=v.relight/100,rr=Math.max(2,fw*ws*.14),wS=new Float32Array(n),lF=new Float32Array(n),lB=new Float32Array(n);let sF=0,sB=0,sw=0;
+    for(let p=0;p<n;p++){const w=Mh[p]>.5?1:0;wS[p]=w;if(w){const yf=.299*Sr[p]+.587*Sg[p]+.114*Sb[p],yb=.299*Bd[p*4]+.587*Bd[p*4+1]+.114*Bd[p*4+2];lF[p]=yf;lB[p]=yb;sF+=yf;sB+=yb;sw++}}
+    if(sw>50&&sF>0&&sB>0){
+      const den=blur(Float32Array.from(wS),W,H,rr);blur(lF,W,H,rr);blur(lB,W,H,rr);
+      const mF=sF/sw,mB=sB/sw;
+      for(let p=0;p<n;p++){const d=den[p];if(d<.05)continue;const f=lF[p]/d,b=lB[p]/d;if(f<=1)continue;
+        const gain=clamp(1+((b/mB)/(f/mF)-1)*rl,.72,1.32);Sr[p]*=gain;Sg[p]*=gain;Sb[p]*=gain}
+    }
+  }
   if(v.soft>0){const r=v.soft*ws;blur(Sr,W,H,r);blur(Sg,W,H,r);blur(Sb,W,H,r)}
   if(v.detail>0){const am=v.detail/100*1.1,r=Math.max(1,fw*ws*.011);for(const P of [Sr,Sg,Sb]){const b=blur(Float32Array.from(P),W,H,r);for(let p=0;p<n;p++)P[p]+=am*(P[p]-b[p])}}
   /* clonación sin costuras: membrana armónica de la diferencia en el borde */
@@ -494,7 +505,7 @@ function rerender(){
 new ResizeObserver(()=>{const d=devicePixelRatio||1;cvs.width=Math.max(1,Math.round(cvs.clientWidth*d));cvs.height=Math.max(1,Math.round(cvs.clientHeight*d));if(!S.view.set&&S.base){fitView();S.view.set=true}draw()}).observe(cvs);
 
 /* ---------- Carga ---------- */
-const load=f=>new Promise((res,rej)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{const k=Math.min(1,2560/Math.max(i.naturalWidth,i.naturalHeight)),c=cv_(Math.round(i.naturalWidth*k),Math.round(i.naturalHeight*k));c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c)};i.onerror=()=>rej(new Error('Imagen inválida'));i.src=u});
+const load=f=>new Promise((res,rej)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{const k=Math.min(1,4096/Math.max(i.naturalWidth,i.naturalHeight)),c=cv_(Math.round(i.naturalWidth*k),Math.round(i.naturalHeight*k));c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c)};i.onerror=()=>rej(new Error('Imagen inválida'));i.src=u});
 function after(){
   if(S.scanning||S.faceBusy||!S.base||!S.face)return;
   if(!S.faceLm){st("No se detectó un rostro en la foto del rostro. Usa una foto de frente y nítida.","err");return}
@@ -576,7 +587,7 @@ const so=v=>{S.showOrig=v;draw()};
 $('orig').onpointerdown=()=>so(true);$('orig').onpointerup=$('orig').onpointerleave=()=>so(false);
 function resultCanvas(){
   if(!S.base||!S.face||!S.fit)return null;
-  const P=composite(Infinity);if(!P)return null;
+  const P=composite(2600);if(!P)return null;
   const c=cv_(S.base.width,S.base.height),g=c.getContext('2d');g.drawImage(S.base,0,0);g.drawImage(P.c,P.rx,P.ry,P.rw,P.rh);return c;
 }
 const toBlob=(c,t,q)=>new Promise(r=>c.toBlob(r,t,q));
@@ -606,10 +617,13 @@ async function sendToChat(){
   try{
     st("Generando imagen…");tg.MainButton.showProgress(false);await tick();
     const c=resultCanvas();if(!c)throw new Error("sube primero las dos fotos");
-    let b=await toBlob(c,'image/png');if(!b||b.size>9.5e6)b=await toBlob(c,'image/jpeg',.93);
-    if(!b)throw new Error("imagen demasiado grande");
+    const png=await toBlob(c,'image/png');
+    let pc=c;if(Math.max(c.width,c.height)>4000){const k=4000/Math.max(c.width,c.height);pc=cv_(Math.round(c.width*k),Math.round(c.height*k));const pg=pc.getContext('2d');pg.imageSmoothingQuality='high';pg.drawImage(c,0,0,pc.width,pc.height)}
+    let prev=await toBlob(pc,'image/jpeg',.93);if(prev&&prev.size>9.5e6)prev=await toBlob(pc,'image/jpeg',.8);
+    if(!prev)throw new Error("imagen demasiado grande");
     st("Enviando al chat…");
-    const fd=new FormData();fd.append('photo',b,b.type==='image/png'?'montaje.png':'montaje.jpg');
+    const fd=new FormData();fd.append('photo',prev,'montaje.jpg');
+    if(png&&png.size<=45e6)fd.append('original',png,'montaje.png');else{const j=await toBlob(c,'image/jpeg',.97);if(j&&j.size<=45e6)fd.append('original',j,'montaje-original.jpg')}
     const r=await fetch('/api/send',{method:'POST',headers:{'X-Telegram-Init-Data':tg.initData},body:fd});
     const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.error||('error '+r.status));
     st("Enviado: ya está en tu chat con el bot.","ok");if(tg.HapticFeedback)tg.HapticFeedback.notificationOccurred('success');
